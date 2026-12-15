@@ -101,7 +101,8 @@
     border:1px solid rgba(237,232,220,.28); background:rgba(237,232,220,.06); color:var(--ink);
   }
   .navbtn:disabled{opacity:.3; cursor:default;}
-  #btnNo{border:1px solid rgba(228,87,46,.6); background:rgba(228,87,46,.12); color:var(--red-l);}
+  #btnNo{border:1px solid rgba(237,232,220,.4); background:rgba(237,232,220,.08); color:var(--ink);}
+  #btnNo.off{opacity:.45;}
   #btnYes{border:1px solid rgba(62,142,126,.6); background:rgba(62,142,126,.15); color:var(--green-l);}
   /* 訊息／結束畫面 */
   .center{margin-top:50px; text-align:center;}
@@ -233,7 +234,6 @@
   <div id="bar"><div id="barfill"></div></div>
   <div class="chips" id="cats"></div>
   <div class="chips" style="margin-top:8px; flex-wrap:wrap; overflow:visible;">
-    <button class="chip" id="chipUnknown">只看未熟記</button>
     <button class="chip" id="chipShuffle">隨機順序</button>
     <button class="chip" id="chipQuiz">測驗 10 題</button>
   </div>
@@ -252,7 +252,7 @@
   <div id="actions">
     <button id="btnPrev" class="navbtn" aria-label="上一張">‹</button>
     <button id="btnYes">記住了 ✓</button>
-    <button id="btnNo">不熟 ✕</button>
+    <button id="btnNo">重設 ↺</button>
     <button id="btnNext" class="navbtn" aria-label="下一張">›</button>
   </div>
 </div>
@@ -260,8 +260,8 @@
 <!-- 全熟記訊息 -->
 <div id="emptyView" class="center hidden">
   <div style="font-size:40px; margin-bottom:12px;">🎉</div>
-  <div class="dim">這個範圍的單字都熟記了！</div>
-  <div class="row"><button class="chip" id="btnShowAll">關閉「只看未熟記」</button></div>
+  <div class="dim">這個範圍的單字都記住了！</div>
+  <div class="row"><button class="chip" id="btnShowAll">重設 ↺ 全部重新出現</button></div>
 </div>
 
 <!-- 一輪結束 -->
@@ -294,7 +294,6 @@
   </div>
 </div>
 
-<footer><button id="reset">清除全部進度</button></footer>
 </div><!-- /tabCards -->
 
 <!-- 平假名 -->
@@ -1384,7 +1383,7 @@ function shuffle(a){
 function pool(){
   let p = VOCAB.map((_,i)=>i);
   if (cat !== "全部") p = p.filter(i=>VOCAB[i].c === cat);
-  if (onlyUnknown) p = p.filter(i=>!mastered.has(VOCAB[i].k));
+  p = p.filter(i=>!mastered.has(VOCAB[i].k));   // 記住了＝不再出現
   return p;
 }
 function show(view){
@@ -1505,8 +1504,8 @@ function renderCats(){
     b.onclick = ()=>{ cat = c; newRound(); };
     $("cats").appendChild(b);
   });
-  $("chipUnknown").className = "chip" + (onlyUnknown ? " on" : "");
-  $("chipUnknown").textContent = (onlyUnknown ? "✓ " : "") + "只看未熟記";
+  $("btnNo").textContent = mastered.size ? `重設 ↺ ${mastered.size}` : "重設 ↺";
+  $("btnNo").classList.toggle("off", !mastered.size);
   $("chipShuffle").className = "chip" + (shuffleOn ? " on" : "");
   $("chipShuffle").textContent = (shuffleOn ? "✓ " : "") + "隨機順序";
 }
@@ -1568,21 +1567,29 @@ function newRound(){
   pos = 0; flipped = false;
   renderCard();
 }
+// 記住了：這張以後不再出現，飛出後從牌組拿掉
 function advance(know, dir){
+  if (!deck.length) return;
   const w = VOCAB[deck[pos]];
-  if (know){ mastered.add(w.k); hard.delete(w.k); }
-  else { mastered.delete(w.k); hard.add(w.k); }
+  mastered.add(w.k); hard.delete(w.k);
   save();
-  const cls = dir === "l" ? "out-l" : dir === "r" ? "out-r" : (know ? "out-r" : "out-l");
-  $("card").classList.add(cls);
+  $("card").classList.add(dir === "l" ? "out-l" : "out-r");
   $("speak").classList.add("out");
   setTimeout(()=>{
     flipped = false;
-    if (pos+1 >= deck.length){
-      $("doneMsg").textContent = `這一輪 ${deck.length} 張卡片完成`;
+    deck.splice(pos, 1);
+    if (!deck.length){ renderCard(); return; }
+    if (pos >= deck.length){
+      $("doneMsg").textContent = `這一輪完成，還有 ${deck.length} 張沒記住`;
       renderHeader(); show("doneView");
-    } else { pos++; renderCard(); }
+    } else renderCard();
   }, 220);
+}
+function resetAll(){
+  if (!mastered.size && !hard.size) return;
+  if (confirm(`已記住的 ${mastered.size} 張卡會全部重新出現，確定重設？`)){
+    mastered = new Set(); hard = new Set(); save(); newRound();
+  }
 }
 
 // ============ 測驗 ============
@@ -1638,28 +1645,22 @@ $("card").addEventListener("pointercancel", onPointerUp);
 $("speak").onclick = e=>{ e.stopPropagation(); speak(VOCAB[deck[pos]].r); };
 $("playType").onclick = e=>{ e.stopPropagation(); playTypeAll(); };
 $("btnYes").onclick = ()=>advance(true);
-$("btnNo").onclick = ()=>advance(false);
+$("btnNo").onclick = resetAll;
 $("btnPrev").onclick = prevCard;
 $("btnNext").onclick = nextCard;
-$("chipUnknown").onclick = ()=>{ onlyUnknown = !onlyUnknown; newRound(); };
 $("chipShuffle").onclick = ()=>{ shuffleOn = !shuffleOn; newRound(); };
 $("chipQuiz").onclick = startQuiz;
 $("btnQuiz2").onclick = startQuiz;
 $("btnQuizAgain").onclick = startQuiz;
 $("btnAgain").onclick = newRound;
 $("btnBack").onclick = newRound;
-$("btnShowAll").onclick = ()=>{ onlyUnknown = false; newRound(); };
-$("reset").onclick = ()=>{
-  if (confirm("確定要清除全部熟記進度嗎？")){
-    mastered = new Set(); hard = new Set(); save(); newRound();
-  }
-};
-// 鍵盤（僅單字卡分頁）：空白＝翻面、←＝記住了、→＝不熟、↑＝上一張、↓＝下一張、S＝發音
+$("btnShowAll").onclick = resetAll;
+// 鍵盤（僅單字卡分頁）：空白＝翻面、←＝記住了、→＝下一張、↑＝上一張、↓＝下一張、S＝發音
 document.addEventListener("keydown", e=>{
   if (activeTab === "cards" && !$("cardView").classList.contains("hidden")){
     if (e.code === "Space"){ e.preventDefault(); flipped = !flipped; renderCard(); }
     else if (e.key === "ArrowLeft") advance(true);   // 左＝記住了（同左滑）
-    else if (e.key === "ArrowRight") advance(false);  // 右＝不熟（同右滑）
+    else if (e.key === "ArrowRight") nextCard();
     else if (e.key === "ArrowUp"){ e.preventDefault(); prevCard(); }
     else if (e.key === "ArrowDown"){ e.preventDefault(); nextCard(); }
     else if (e.key.toLowerCase() === "s") speak(VOCAB[deck[pos]].r);
