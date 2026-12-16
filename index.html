@@ -30,6 +30,8 @@
   .tabpanel{width:100%; max-width:100%; min-width:0;}
   .wrap{width:100%; max-width:420px; min-width:0; margin:0 auto;}
   header{display:flex; align-items:baseline; justify-content:space-between; min-width:0;}
+  .hdr-r{display:flex; align-items:center; gap:8px; flex:0 0 auto;}
+  .impbtn{background:none; border:1px solid rgba(237,232,220,.35); border-radius:8px; padding:3px 8px; font-size:15px; cursor:pointer; color:inherit;}
   h1{font-size:22px; margin:0; letter-spacing:2px; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
   h1 small{font-size:13px; color:var(--gold); letter-spacing:1px;}
   #stat{font-size:12px; color:var(--ink-dim); flex:none; white-space:nowrap;}
@@ -229,7 +231,7 @@
 <div class="wrap">
   <header>
     <h1 class="jp">単語カード <small>N5</small></h1>
-    <span id="stat"></span>
+    <span class="hdr-r"><span id="stat"></span><button id="btnImport" class="impbtn" title="匯入單字（CSV）" aria-label="匯入單字（CSV）">📤</button></span>
   </header>
   <div id="bar"><div id="barfill"></div></div>
   <div class="chips" id="cats"></div>
@@ -259,9 +261,9 @@
 
 <!-- 全熟記訊息 -->
 <div id="emptyView" class="center hidden">
-  <div style="font-size:40px; margin-bottom:12px;">🎉</div>
-  <div class="dim">這個範圍的單字都記住了！</div>
-  <div class="row"><button class="chip" id="btnShowAll">重設 ↺ 全部重新出現</button></div>
+  <div style="font-size:40px; margin-bottom:12px;" id="emptyIcon">🎉</div>
+  <div class="dim" id="emptyMsg">這個範圍的單字都記住了！</div>
+  <div class="row"><button class="chip" id="btnShowAll">重設 ↺ 全部重新出現</button><button class="chip" id="btnImp2">📤 匯入 CSV</button></div>
 </div>
 
 <!-- 一輪結束 -->
@@ -315,6 +317,121 @@
   <div id="kanaGridKataN" class="kanarow-n"></div>
   <div id="mnemoKata"></div>
 </div>
+
+<!-- ===== CSV 匯入（擴充字）===== -->
+<style>
+  .csvi-ov{position:fixed;inset:0;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center;z-index:9999;}
+  .csvi-ov[hidden]{display:none;}
+  .csvi-box{background:#fff;color:#222;width:100%;max-width:520px;max-height:88vh;overflow:auto;border-radius:16px 16px 0 0;padding:18px 16px calc(16px + env(safe-area-inset-bottom));font-family:inherit;}
+  @media (min-width:600px){.csvi-ov{align-items:center;}.csvi-box{border-radius:16px;}}
+  .csvi-box h3{margin:0 0 10px;font-size:17px;}
+  .csvi-fmt{background:#f3f1ea;border-radius:10px;padding:10px 12px;font-size:13px;line-height:1.6;color:#444;margin-bottom:10px;}
+  .csvi-fmt b{color:#222;}
+  .csvi-btn{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:none;border:0;border-top:1px solid #eee;padding:13px 6px;font-size:15px;color:#222;cursor:pointer;font-family:inherit;}
+  .csvi-btn small{display:block;color:#888;font-size:12px;}
+  .csvi-btn.danger{color:#c0392b;}
+  .csvi-btn[hidden]{display:none;}
+  .csvi-toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#323232;color:#fff;padding:10px 16px;border-radius:8px;font-size:14px;z-index:10000;max-width:90vw;}
+</style>
+<div class="csvi-ov" id="csviOv" hidden>
+  <div class="csvi-box" role="dialog" aria-label="匯入單字">
+    <h3>匯入單字（CSV）</h3>
+    <div class="csvi-fmt">
+      CSV 格式（UTF-8，每列一個單字）：<br>
+      <b>A 欄</b>　日文（正面）<br>
+      <b>B 欄</b>　平假名（背面）<br>
+      <b>C 欄</b>　羅馬拼音（背面）<br>
+      <b>D 欄</b>　中文（背面）<br>
+      <b>E 欄</b>　分頁（可省略，空白＝擴充字；填現有分頁名稱就放進那一頁，填新名稱會新增分頁）<br>
+      <span id="csviTabs"></span>
+      例：食べる,たべる,taberu,吃,動2<br>第一列若是表頭（日文,平假名,…）會自動略過。
+    </div>
+    <button class="csvi-btn" id="csviAdd">＋ 選擇 CSV，加入<small id="csviCur"></small></button>
+    <button class="csvi-btn" id="csviRep">⇄ 選擇 CSV，取代全部匯入的單字</button>
+    <button class="csvi-btn danger" id="csviClr"></button>
+    <button class="csvi-btn" id="csviCancel">取消</button>
+    <input type="file" id="csviFile" accept=".csv,.txt,text/csv,text/plain" hidden>
+  </div>
+</div>
+<script>
+/* 匯入的單字：[日文, 平假名, 羅馬拼音, 中文, 分頁] */
+const CSVI = (function(){
+  let cfg = null, mode = "add";
+  const $i = id => document.getElementById(id);
+  function load(key){ try{ const a = JSON.parse(localStorage.getItem(key) || "[]"); return Array.isArray(a) ? a.filter(r=>Array.isArray(r) && r.length>=4).map(r=>[...r.slice(0,4).map(String), String(r[4]||"")]) : []; }catch(e){ return []; } }
+  function save(key, rows){ try{ localStorage.setItem(key, JSON.stringify(rows)); }catch(e){} }
+  function toast(msg){ const t = document.createElement("div"); t.className = "csvi-toast"; t.textContent = msg; document.body.appendChild(t); setTimeout(()=>t.remove(), 3200); }
+  function parse(text){
+    if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
+    const first = text.split("\n")[0];
+    const sep = (first.includes("\t") && !first.includes(",")) ? "\t" : ((first.includes(";") && !first.includes(",")) ? ";" : ",");
+    const rows = []; let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++){
+      const ch = text[i];
+      if (q){ if (ch === '"'){ if (text[i+1] === '"'){ cell += '"'; i++; } else q = false; } else cell += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === sep){ row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r"){ if (ch === "\r" && text[i+1] === "\n") i++; row.push(cell); cell = ""; rows.push(row); row = []; }
+      else cell += ch;
+    }
+    if (cell || row.length){ row.push(cell); rows.push(row); }
+    const out = []; let skipped = 0;
+    rows.forEach((r0, i)=>{
+      const r = r0.map(c=>c.trim());
+      if (r.every(c=>!c)) return;
+      const h = (r[0]||"").toLowerCase();
+      if (i === 0 && (h.includes("日文") || h.includes("日語") || h.includes("japanese") || h === "jp" || h.includes("front"))) return;
+      while (r.length < 5) r.push("");
+      if (!r[0] || (!r[1] && !r[3])){ skipped++; return; }
+      out.push(r.slice(0,5));
+    });
+    return {words: out, skipped};
+  }
+  function close(){ $i("csviOv").hidden = true; }
+  function open(c){
+    cfg = c;
+    const cur = load(cfg.key);
+    $i("csviTabs").innerHTML = cfg.tabs && cfg.tabs.length ? "現有分頁：" + cfg.tabs.join("、") + "<br><br>" : "<br>";
+    $i("csviCur").textContent = cur.length ? `目前已匯入 ${cur.length} 個，同分頁相同日文會更新` : "";
+    $i("csviRep").hidden = !cur.length;
+    $i("csviClr").hidden = !cur.length;
+    $i("csviClr").textContent = `🗑 清除全部匯入的單字（${cur.length} 個）`;
+    $i("csviOv").hidden = false;
+  }
+  function pick(m){ mode = m; $i("csviFile").value = ""; $i("csviFile").click(); }
+  document.addEventListener("DOMContentLoaded", ()=>{});
+  function bind(){
+    $i("csviOv").addEventListener("click", e=>{ if (e.target.id === "csviOv") close(); });
+    $i("csviCancel").onclick = close;
+    $i("csviAdd").onclick = ()=>pick("add");
+    $i("csviRep").onclick = ()=>pick("replace");
+    $i("csviClr").onclick = ()=>{
+      const cur = load(cfg.key);
+      if (!confirm(`確定清除全部 ${cur.length} 個匯入的單字？（原本內建的單字不受影響）`)) return;
+      save(cfg.key, []); close(); toast("已清除匯入的單字"); cfg.onChange([], null);
+    };
+    $i("csviFile").onchange = async e=>{
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      let text;
+      try { text = await f.text(); } catch(err){ toast("讀取失敗"); return; }
+      const r = parse(text);
+      if (!r.words.length){ toast("檔案裡沒有可匯入的單字，請確認是 CSV（日文,平假名,羅馬拼音,中文）"); return; }
+      const cur = load(cfg.key);
+      const seen = new Set(cur.map(w=>w[4]+"|"+w[0]+"|"+w[3]));
+      let rows;
+      if (mode === "replace") rows = r.words;
+      else { const m = new Map(cur.map(w=>[w[4]+"|"+w[0], w])); r.words.forEach(w=>m.set(w[4]+"|"+w[0], w)); rows = [...m.values()]; }
+      save(cfg.key, rows); close();
+      toast(`已匯入 ${r.words.length} 個單字` + (r.skipped ? `，略過 ${r.skipped} 列（缺平假名與中文）` : ""));
+      const first = rows.find(w=>!seen.has(w[4]+"|"+w[0]+"|"+w[3])) || rows[0];
+      cfg.onChange(rows, first);
+    };
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind); else bind();
+  return { open, load };
+})();
+</script>
 
 <script>
 // ============ N5 詞彙資料 ============
@@ -1240,6 +1357,28 @@ function hiraToKata(ch){
 let cat = "全部", onlyUnknown = false, shuffleOn = false;
 let deck = [], pos = 0, flipped = false;
 let mastered = new Set(), hard = new Set();
+
+// ============ 擴充字（CSV 匯入，第 E 欄可指定分頁）============
+const BASE_N = VOCAB.length, BASE_CATS = new Set(CATS);
+const EXT = "擴充字", IMP_KEY = "jn5_import_v1";
+function tabOf(w){ const t = (w[4]||"").trim(); return (!t || t === "全部") ? EXT : t; }
+function inCat(v){ return cat === "全部" ? BASE_CATS.has(v.c) : v.c === cat; }
+function applyImport(rows){
+  VOCAB.length = BASE_N;
+  rows.forEach(w=>VOCAB.push({k:w[0], r:w[1], romaji:w[2], zh:w[3], c:tabOf(w)}));
+  const extra = [...new Set(rows.map(tabOf))].filter(t=>!BASE_CATS.has(t) && t !== EXT);
+  CATS.length = 0; CATS.push(...BASE_CATS, ...extra, EXT);
+  if (!CATS.includes(cat)) cat = "全部";
+}
+applyImport(CSVI.load(IMP_KEY));
+function openImport(){
+  CSVI.open({ key: IMP_KEY, tabs: [...BASE_CATS].slice(1), onChange: (rows, first)=>{
+    applyImport(rows);
+    cat = rows.length ? tabOf(first) : "全部";
+    if (activeTab !== "cards") switchTab("cards");
+    newRound();
+  }});
+}
 let quizQs = [], quizPos = 0, quizScore = 0, picked = false;
 
 // ============ 進度存取（localStorage）============
@@ -1382,7 +1521,7 @@ function shuffle(a){
 }
 function pool(){
   let p = VOCAB.map((_,i)=>i);
-  if (cat !== "全部") p = p.filter(i=>VOCAB[i].c === cat);
+  p = p.filter(i=>inCat(VOCAB[i]));
   p = p.filter(i=>!mastered.has(VOCAB[i].k));   // 記住了＝不再出現
   return p;
 }
@@ -1490,10 +1629,10 @@ function renderMnemo(hiraChar, script){
 
 // ============ 畫面更新 ============
 function renderHeader(){
-  const inCat = cat==="全部" ? VOCAB : VOCAB.filter(v=>v.c===cat);
-  const m = inCat.filter(v=>mastered.has(v.k)).length;
-  $("stat").textContent = `已熟記 ${m} / ${inCat.length}`;
-  $("barfill").style.width = inCat.length ? (m/inCat.length*100)+"%" : "0";
+  const list = VOCAB.filter(inCat);
+  const m = list.filter(v=>mastered.has(v.k)).length;
+  $("stat").textContent = `已熟記 ${m} / ${list.length}`;
+  $("barfill").style.width = list.length ? (m/list.length*100)+"%" : "0";
 }
 function renderCats(){
   $("cats").innerHTML = "";
@@ -1512,7 +1651,14 @@ function renderCats(){
 function renderCard(keepPlay){
   if (!keepPlay) stopTypePlay();
   renderHeader(); renderCats();
-  if (deck.length === 0){ show("emptyView"); return; }
+  if (deck.length === 0){
+    const none = !VOCAB.some(inCat);   // 分頁本身沒有單字（例如還沒匯入的擴充字）
+    $("emptyIcon").textContent = none ? "📤" : "🎉";
+    $("emptyMsg").textContent = none ? "這個分頁還沒有單字" : "這個範圍的單字都記住了！";
+    $("btnShowAll").style.display = none ? "none" : "";
+    $("btnImp2").style.display = none ? "" : "none";
+    show("emptyView"); return;
+  }
   show("cardView");
   // 只在該分類第一張卡片的右上角顯示「播放整組」按鈕（播放中每一張都顯示，方便中途停止）
   const typeOn = $("playType").classList.contains("on");
@@ -1655,6 +1801,8 @@ $("btnQuizAgain").onclick = startQuiz;
 $("btnAgain").onclick = newRound;
 $("btnBack").onclick = newRound;
 $("btnShowAll").onclick = resetAll;
+$("btnImport").onclick = openImport;
+$("btnImp2").onclick = openImport;
 // 鍵盤（僅單字卡分頁）：空白＝翻面、←＝記住了、→＝下一張、↑＝上一張、↓＝下一張、S＝發音
 document.addEventListener("keydown", e=>{
   if (activeTab === "cards" && !$("cardView").classList.contains("hidden")){
